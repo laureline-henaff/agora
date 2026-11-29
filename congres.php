@@ -2,7 +2,7 @@
 <html lang="en" dir="ltr">
     <head>
         <meta charset="utf-8">
-        <link rel="shortcut icon" href="congres.ico" type="image/x-icon"/>
+        <link rel="shortcut icon" href="agora.ico" type="image/x-icon"/>
         <link rel="stylesheet" href="style.css">
         <title>Liste des congrès</title>
     </head>
