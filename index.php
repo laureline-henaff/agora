@@ -4,7 +4,7 @@
         <meta charset="utf-8">
         <link rel="shortcut icon" href="agora.ico" type="image/x-icon"/>
         <link rel="stylesheet" href="style.css">
-        <title>Agora</title>
+        <title>agora</title>
     </head>
     <body>
       <p> Menu </p>
