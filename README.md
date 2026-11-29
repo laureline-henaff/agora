@@ -1,8 +1,8 @@
-# Congrès
+# Agora
 
 ## Contrôle de PHP
 
-Petite application web en PHP / MySQL qui affiche une liste de congrès et les activités qu'ils proposent.
+Agora est une petite application web en PHP / MySQL qui affiche une liste de congrès et les activités qu'ils proposent.
 
 _Laureline_
 
@@ -23,7 +23,7 @@ _Laureline_
 | `utils.php` | Accès à la base : `connect`, `disconnect`, `query` (PDO) |
 | `style.css` | Feuille de style |
 | `SimpleHandmade.otf` / `.ttf` | Police utilisée par le site |
-| `congres.ico`, `activites.ico` | Favicons des pages |
+| `agora.ico`, `activites.ico` | Favicons des pages |
 
 ## Prérequis
 
@@ -38,11 +38,11 @@ _Laureline_
    git clone https://github.com/laurelinehenaff/congres.git
    cd congres
    ```
-2. Créer une base de données nommée `congres`. Elle doit contenir au minimum les tables :
+2. Créer une base de données nommée `agora`. Elle doit contenir au minimum les tables :
    - `congres` : `CODECONGRES`, `VILLECONGRES`, `NUMEDITIONCONGRES`, `DTDEBUTCONGRES`, `DTFINCONGRES`
    - `activites` : `CODEACTIVITE`, `NOMACTIVITE`, `PRIXACTIVITE`
    - `proposer` : `CODECONGRES`, `CODEACTIVITE` (table d'association)
-3. Adapter les identifiants de connexion dans `utils.php`. Par défaut : hôte `localhost`, utilisateur `root`, mot de passe `root`, base `congres`.
+3. Adapter les identifiants de connexion dans `utils.php`. Par défaut : hôte `localhost`, utilisateur `root`, mot de passe `root`, base `agora`.
 4. Lancer le serveur :
    ```bash
    php -S localhost:8000
