@@ -5,7 +5,7 @@
     $identifiant = "root";
     $password = "root";
     $serveur = "localhost";
-    $bdd = "congres";
+    $bdd = "agora";
 
     // Connexion
     $connexion = null;
