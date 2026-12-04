@@ -38,8 +38,8 @@ Chaque page affiche un lien « Accueil » qui ramène au menu, sauf l'accueil lu
 
 1. Cloner le dépôt :
    ```bash
-   git clone https://github.com/laureline-henaff/congres.git
-   cd congres
+   git clone https://github.com/laureline-henaff/agora.git
+   cd agora
    ```
 2. Créer une base de données nommée `agora`. Elle doit contenir au minimum les tables :
    - `congres` : `CODECONGRES`, `VILLECONGRES`, `NUMEDITIONCONGRES`, `DTDEBUTCONGRES`, `DTFINCONGRES`
