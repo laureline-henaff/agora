@@ -93,7 +93,7 @@ function afficherCongres($congres){
     echo '<td><span class="badge">n° '.e($c['NUMEDITIONCONGRES']).'</span></td>';
     echo '<td>'.formaterDate($c['DTDEBUTCONGRES']).'</td>';
     echo '<td>'.formaterDate($c['DTFINCONGRES']).'</td>';
-    echo '<td class="actions"><a class="btn btn-soft btn-sm" href="activites.php">Activités '.icone('fleche').'</a></td>';
+    echo '<td class="actions"><a class="btn btn-soft btn-sm" href="activites.php" aria-label="Activités"><span class="btn-label">Activités</span> '.icone('fleche').'</a></td>';
     echo '</tr>';
   }
   echo '</tbody></table></div>';

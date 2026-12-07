@@ -370,11 +370,12 @@ table.table {
 
 /* ---------- Formulaires ---------- */
 .form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: 1rem;
-  align-items: end;
+  align-items: flex-end;
 }
+.form-grid .field { flex: 1 1 200px; }
 .form-stack { display: grid; gap: 1.1rem; max-width: 460px; }
 
 .field { display: flex; flex-direction: column; gap: .4rem; }
@@ -463,5 +464,6 @@ table.table {
   .page-title { font-size: 2.1rem; }
   .nav { margin-left: 0; width: 100%; }
   .table th, .table td { padding-left: 1rem; padding-right: 1rem; }
-  .form-grid { grid-template-columns: 1fr; }
+  .form-grid .btn { width: 100%; }
+  .table .actions .btn-label { display: none; }
 }
