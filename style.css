@@ -213,6 +213,7 @@ h1, h2, h3 { line-height: 1.2; margin: 0 0 .5rem; }
   overflow: hidden;
 }
 .card + .card { margin-top: 1.5rem; }
+.tiles > .card { margin-top: 0; }
 .card-body { padding: 1.5rem; }
 .card-header {
   padding: 1.1rem 1.5rem;
@@ -295,6 +296,7 @@ table.table {
   color: var(--accent-dark);
   background: var(--accent-soft);
 }
+.badge svg { width: 14px; height: 14px; }
 
 .count {
   font-size: .85rem;
@@ -463,7 +465,10 @@ table.table {
   .page { padding-top: 1.5rem; }
   .page-title { font-size: 2.1rem; }
   .nav { margin-left: 0; width: 100%; }
-  .table th, .table td { padding-left: 1rem; padding-right: 1rem; }
+  .table th, .table td { padding-left: .75rem; padding-right: .75rem; }
+  .table .actions form { display: block; }
+  .table .actions form + form { margin-top: .35rem; }
   .form-grid .btn { width: 100%; }
   .table .actions .btn-label { display: none; }
+  .table .hide-sm { display: none; }
 }
