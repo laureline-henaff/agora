@@ -1,13 +1,16 @@
-<!DOCTYPE html>
-<html lang="en" dir="ltr">
-    <head>
-        <meta charset="utf-8">
-        <link rel="shortcut icon" href="activites.ico" type="image/x-icon"/>
-        <link rel="stylesheet" href="style.css">
-        <title>Activités</title>
-    </head>
-    <body>
-      <p>Les activités proposées par chaque congrès</p>
+<?php
+  include_once("fonctions.php");
+  afficherEntete("Activités", "activites", "activites.ico");
+?>
+      <div class="page-header">
+        <div>
+          <span class="eyebrow">À découvrir</span>
+          <h1 class="page-title">Les activités</h1>
+          <p class="page-subtitle">Les activités proposées par les congrès, triées par prix croissant.</p>
+        </div>
+      </div>
+
+      <div class="card">
       <?php
         // connexion
         include_once("utils.php");
@@ -26,8 +29,10 @@
 
           // Afficher le résultat
           if($activites){
-            include_once("fonctions.php");
             afficherActivites($activites);
+          }
+          else{
+            afficherVide("Aucune activité", "Aucun congrès ne propose d'activité pour le moment.");
           }
         }
 
@@ -38,12 +43,11 @@
             AND proposer.CODECONGRES = congres.CODECONGRES";
             $activite = query($connexion, $sql);
             if($activite){
-              include_once("fonctions.php");
               afficherActivites($activite);
             }
           }
           // Déconnexion
           disconnect($connexion);
       ?>
-      <a href="index.php" style="text-decoration:none;"><br> Accueil</a>
-    </body>
+      </div>
+<?php afficherPied(); ?>

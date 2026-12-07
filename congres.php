@@ -1,12 +1,16 @@
-<!DOCTYPE html>
-<html lang="en" dir="ltr">
-    <head>
-        <meta charset="utf-8">
-        <link rel="shortcut icon" href="agora.ico" type="image/x-icon"/>
-        <link rel="stylesheet" href="style.css">
-        <title>Liste des congrès</title>
-    </head>
-    <body>
+<?php
+  include_once("fonctions.php");
+  afficherEntete("Liste des congrès", "congres");
+?>
+      <div class="page-header">
+        <div>
+          <span class="eyebrow">Programme</span>
+          <h1 class="page-title">Liste des congrès</h1>
+          <p class="page-subtitle">Chaque congrès, sa ville, son édition et ses dates.</p>
+        </div>
+      </div>
+
+      <div class="card">
       <?php
       // Connexion
       include_once("utils.php");
@@ -22,14 +26,15 @@
 
           // Afficher le résultat
           if($congres){
-              include_once("fonctions.php");
-              affichercongres($congres);
+              afficherCongres($congres);
             }
+          else{
+            afficherVide("Aucun congrès", "La liste des congrès est vide pour le moment.");
+          }
           }
 
         // Déconnexion
         disconnect($connexion);
       ?>
-      <a href="index.php" style="text-decoration:none;"><br> Accueil</a>
-    </body>
-</html>
+      </div>
+<?php afficherPied(); ?>

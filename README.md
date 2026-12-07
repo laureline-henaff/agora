@@ -8,11 +8,11 @@ _Laureline_
 
 ## Fonctionnalités
 
-- **Accueil** (`index.php`) : menu avec un lien vers la liste des congrès.
+- **Accueil** (`index.php`) : deux cartes qui mènent à la liste des congrès et aux activités.
 - **Liste des congrès** (`congres.php`) : tableau avec le code, la ville, l'édition, la date de début et la date de fin de chaque congrès. Sur chaque ligne, un bouton « Activités » mène à la page des activités.
 - **Activités** (`activites.php`) : tableau avec le nom et le prix des activités proposées par au moins un congrès, triées par prix croissant.
 
-Chaque page affiche un lien « Accueil » qui ramène au menu, sauf l'accueil lui-même.
+Toutes les pages partagent une barre de navigation (logo vers l'accueil, liens Congrès et Activités). Les dates sont écrites en français (12 mars 2026) et les prix en euros (42,50 €).
 
 ## Structure du projet
 
@@ -21,10 +21,10 @@ Chaque page affiche un lien « Accueil » qui ramène au menu, sauf l'accueil lu
 | `index.php` | Page d'accueil / menu |
 | `congres.php` | Page « Liste des congrès » |
 | `activites.php` | Page « Activités » |
-| `fonctions.php` | Fonctions d'affichage en tableau HTML (`afficherCongres`, `afficherActivites`) |
+| `fonctions.php` | Fonctions d'affichage : haut et bas de page communs (`afficherEntete`, `afficherPied`), tableaux (`afficherCongres`, `afficherActivites`), mise en forme des dates et des prix |
 | `utils.php` | Accès à la base en PDO : `connect`, `disconnect`, `execute`, `query` |
-| `style.css` | Feuille de style (police, tableaux, fond bleu clair) |
-| `SimpleHandmade.otf` / `.ttf` | Police utilisée par le site |
+| `style.css` | Feuille de style : barre de navigation, cartes, tableaux, boutons, adaptation aux petits écrans |
+| `SimpleHandmade.otf` / `.ttf` | Police manuscrite des titres et du logo |
 | `agora.ico` | Favicon de l'accueil et de la liste des congrès |
 | `activites.ico` | Favicon de la page des activités |
 
@@ -59,8 +59,3 @@ Chaque page affiche un lien « Accueil » qui ramène au menu, sauf l'accueil lu
 - Le bloc `$_POST['congres']` de `activites.php` n'applique pas de filtre non plus. Il charge la valeur reçue, puis l'écrase. Aucun formulaire du site n'envoie d'ailleurs cette valeur.
 - La requête de `activites.php` fait un `SELECT *` avec `GROUP BY activites.CODEACTIVITE`. Elle peut être refusée par MySQL 5.7+ quand le mode `ONLY_FULL_GROUP_BY` est actif (c'est le cas par défaut).
 - La fonction `execute()` de `utils.php` utilise `$connexion` et `$sql` sans les recevoir en paramètres. Elle n'est appelée nulle part.
-- Dans `fonctions.php`, le bouton « Activités » contient un lien `<a>` mal imbriqué (`<button><a>…</button></a>`).
-- Les valeurs venant de la base sont affichées sans `htmlspecialchars`.
-- `index.php` et `activites.php` ne ferment pas la balise `</html>`, et toutes les pages déclarent `lang="en"` alors que le contenu est en français.
-- Dans `style.css`, `format('otf')` n'est pas un format reconnu (le bon mot-clé est `opentype`). Les navigateurs se rabattent sur le fichier `.ttf`.
-- `congres.php` appelle `affichercongres`, alors que la fonction s'appelle `afficherCongres`. PHP ignore la casse des noms de fonctions, donc cela marche.
