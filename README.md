@@ -27,6 +27,7 @@ Toutes les pages partagent une barre de navigation (logo vers l'accueil, liens C
 | `bin/migrate.php` | Outil en ligne de commande qui applique les migrations |
 | `tests/` | Jeu de données de test et test des pages (`smoke.sh`), utilisés par le bot |
 | `.github/workflows/migrations.yml` | Bot de gestion des migrations (GitHub Actions) |
+| `docker-compose.yml`, `docker/` | Environnement Docker : MySQL 8, migrations et application |
 | `style.css` | Feuille de style : barre de navigation, cartes, tableaux, boutons, adaptation aux petits écrans |
 | `SimpleHandmade.otf` / `.ttf` | Police manuscrite des titres et du logo |
 | `agora.ico` | Favicon de l'accueil et de la liste des congrès |
@@ -56,6 +57,33 @@ Toutes les pages partagent une barre de navigation (logo vers l'accueil, liens C
    php -S localhost:8000
    ```
 5. Ouvrir <http://localhost:8000/index.php>.
+
+## Avec Docker
+
+Prérequis : [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows, macOS) ou Docker avec Compose (Linux). Depuis le dossier du projet :
+
+```bash
+docker compose up -d
+```
+
+Cette commande démarre :
+
+- `db` : MySQL 8 avec la base `agora`, accessible sur `localhost:3307` (utilisateur `root`, mot de passe `root`). Les données sont conservées dans le volume Docker `agora_donnees-mysql` ;
+- `migrations` : applique les migrations en attente, puis s'arrête (relancé à chaque `docker compose up`) ;
+- `web` : l'application sur <http://localhost:8000>.
+
+Commandes utiles :
+
+| Commande | Effet |
+|---|---|
+| `docker compose run --rm demo` | Charge le jeu de données de démonstration (une seule fois) |
+| `docker compose run --rm migrations php bin/migrate.php status` | État des migrations |
+| `docker compose up -d` | Applique les nouvelles migrations après un `git pull` |
+| `docker compose logs migrations` | Journal de la dernière exécution des migrations |
+| `docker compose down` | Arrête les conteneurs (les données restent) |
+| `docker compose down -v` | Arrête tout et **supprime la base** |
+
+Les ports 3307 et 8000 se changent avec les variables `AGORA_PORT_MYSQL` et `AGORA_PORT_WEB` (par exemple dans un fichier `.env` à la racine du projet).
 
 ## Migrations de la base
 

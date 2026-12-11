@@ -1,0 +1,77 @@
+# Environnement local d'agora avec Docker.
+#
+#   docker compose up -d          base MySQL 8 + migrations + application
+#   docker compose run --rm demo  (facultatif) charge un jeu de données de démonstration
+#
+# Application : http://localhost:8000
+# Base MySQL  : localhost:3307, utilisateur root, mot de passe root, base agora
+# (port 3307 pour ne pas entrer en conflit avec un MySQL de XAMPP/WAMP sur 3306 ;
+#  modifiable avec la variable AGORA_PORT_MYSQL, comme AGORA_PORT_WEB pour 8000)
+
+name: agora
+
+x-connexion: &connexion
+  AGORA_DB_HOST: db
+  AGORA_DB_PORT: "3306"
+  AGORA_DB_NAME: agora
+  AGORA_DB_USER: root
+  AGORA_DB_PASSWORD: root
+
+services:
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: agora
+      TZ: Europe/Paris
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    ports:
+      - "${AGORA_PORT_MYSQL:-3307}:3306"
+    volumes:
+      - donnees-mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 10s
+
+  # Applique les migrations en attente puis s'arrête (relancé à chaque « up »)
+  migrations:
+    build: docker/php
+    image: agora-php
+    environment: *connexion
+    volumes:
+      - .:/app
+    command: ["php", "bin/migrate.php", "migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  web:
+    build: docker/php
+    image: agora-php
+    environment: *connexion
+    volumes:
+      - .:/app
+    command: ["php", "-S", "0.0.0.0:8000", "-t", "/app"]
+    ports:
+      - "${AGORA_PORT_WEB:-8000}:8000"
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+
+  # Jeu de données de démonstration (tests/donnees_test.sql), à lancer une seule fois
+  demo:
+    image: mysql:8.0
+    profiles: ["demo"]
+    volumes:
+      - ./tests/donnees_test.sql:/donnees_test.sql:ro
+    entrypoint: ["sh", "-c", "mysql -hdb -uroot -proot --default-character-set=utf8mb4 agora < /donnees_test.sql && echo 'Données de démonstration chargées.'"]
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+
+volumes:
+  donnees-mysql:
