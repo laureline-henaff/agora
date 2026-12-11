@@ -1,0 +1,44 @@
+# Dependabot : ouvre une PR à chaque nouvelle version des outils du projet.
+# Chaque PR passe par le bot de migrations (.github/workflows/migrations.yml),
+# qui teste le schéma et les pages avec la nouvelle version avant fusion.
+version: 2
+updates:
+  # Actions utilisées par le bot (checkout, setup-php, github-script)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: ci
+
+  # Image PHP de docker/php/Dockerfile, également utilisée par le bot
+  - package-ecosystem: docker
+    directory: /docker/php
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      # Un changement de version majeure (PHP 9) se prépare à la main
+      - dependency-name: php
+        update-types: ['version-update:semver-major']
+    commit-message:
+      prefix: docker
+
+  # Image MySQL de docker-compose.yml, également utilisée par le bot
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      # On reste sur la branche LTS 8.4 : la plupart des versions 9.x sont des
+      # versions « Innovation », maintenues seulement quelques mois. Passer à
+      # la LTS suivante se fait à la main, dans une PR dédiée.
+      - dependency-name: mysql
+        update-types: ['version-update:semver-major']
+    commit-message:
+      prefix: docker

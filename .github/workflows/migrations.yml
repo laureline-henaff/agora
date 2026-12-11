@@ -5,7 +5,8 @@
 #      fichiers non vides) et la syntaxe PHP du projet ;
 #   2. refuse toute modification, suppression ou renommage d'une migration
 #      déjà présente sur la branche cible : on ajoute une nouvelle migration ;
-#   3. sur un vrai MySQL 8 (mode ONLY_FULL_GROUP_BY actif) :
+#   3. sur la base MySQL de docker-compose.yml (même version qu'en local,
+#      mode ONLY_FULL_GROUP_BY actif) :
 #      - installation complète depuis une base vide, puis relance (doit être sans effet),
 #      - mise à jour : migrations de la branche cible, puis celles de la PR,
 #      - comparaison des deux schémas obtenus (ils doivent être identiques),
@@ -30,20 +31,36 @@ concurrency:
 
 jobs:
   verification:
-    name: Vérification des fichiers (PHP ${{ matrix.php }})
+    name: Vérification des fichiers (PHP ${{ matrix.cible }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        php: ['7.4', '8.3']
+        include:
+          # Version minimale prise en charge (voir Prérequis dans le README)
+          - cible: minimum
+            php: '8.1'
+          # Version de l'image docker/php/Dockerfile (mise à jour par Dependabot)
+          - cible: Docker
+            php: ''
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 2
 
+      - name: Version de PHP
+        id: versions
+        run: |
+          php="${{ matrix.php }}"
+          if [ -z "$php" ]; then
+            php=$(sed -nE 's/^FROM php:([0-9]+\.[0-9]+).*/\1/p' docker/php/Dockerfile)
+          fi
+          echo "PHP $php"
+          echo "php=$php" >> "$GITHUB_OUTPUT"
+
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: ${{ matrix.php }}
+          php-version: ${{ steps.versions.outputs.php }}
           extensions: pdo_mysql, mbstring
           coverage: none
 
@@ -70,28 +87,15 @@ jobs:
           git diff --name-only --diff-filter=A HEAD^1 HEAD -- 'migrations/*.sql' | sed 's/^/Nouvelle migration : /'
 
   base-de-donnees:
-    name: Migrations sur MySQL 8
+    name: Migrations sur la base Docker
     needs: verification
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write
-    services:
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: agora
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
     env:
       AGORA_DB_HOST: 127.0.0.1
-      AGORA_DB_PORT: '3306'
+      AGORA_DB_PORT: '3307'
       AGORA_DB_USER: root
       AGORA_DB_PASSWORD: root
       AGORA_DB_NAME: agora
@@ -100,17 +104,29 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: Versions (docker-compose.yml et docker/php/Dockerfile)
+        id: versions
+        run: |
+          php=$(sed -nE 's/^FROM php:([0-9]+\.[0-9]+).*/\1/p' docker/php/Dockerfile)
+          mysql=$(docker compose config --format json | jq -r '.services.db.image')
+          echo "PHP $php, $mysql"
+          echo "php=$php" >> "$GITHUB_OUTPUT"
+          echo "mysql=$mysql" >> "$GITHUB_OUTPUT"
+
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: ${{ steps.versions.outputs.php }}
           extensions: pdo_mysql, mbstring
           coverage: none
 
-      - name: Préparation
+      # Même service « db » qu'en local : une mise à jour de l'image MySQL
+      # dans docker-compose.yml est donc testée ici automatiquement.
+      - name: Démarrage de la base (${{ steps.versions.outputs.mysql }})
         run: |
+          docker compose up -d --wait db
           echo "RAPPORT=$RUNNER_TEMP/rapport" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/rapport"
-          mysql -h127.0.0.1 -uroot -proot -e "CREATE DATABASE agora_maj"
+          docker compose exec -T db mysql -uroot -proot -e "SELECT VERSION(); CREATE DATABASE agora_maj"
 
       - name: Migrations à appliquer (simulation)
         id: simulation
@@ -146,7 +162,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           schema() {
-            mysqldump -h127.0.0.1 -uroot -proot --no-data --skip-comments --no-tablespaces "$1" \
+            docker compose exec -T db mysqldump -uroot -proot --no-data --skip-comments --no-tablespaces "$1" \
               | sed -E 's/ AUTO_INCREMENT=[0-9]+//'
           }
           schema agora > "$RAPPORT/schema_installation.sql"
@@ -156,7 +172,7 @@ jobs:
       - name: Test des pages de l'application
         id: pages
         run: |
-          mysql -h127.0.0.1 -uroot -proot agora < tests/donnees_test.sql
+          docker compose exec -T db mysql -uroot -proot agora < tests/donnees_test.sql
           tests/smoke.sh | tee "$RAPPORT/pages.txt"
 
       - name: Rapport
@@ -167,6 +183,8 @@ jobs:
           R_MISE_A_JOUR: ${{ steps.mise-a-jour.outcome }}
           R_SCHEMAS: ${{ steps.schemas.outcome }}
           R_PAGES: ${{ steps.pages.outcome }}
+          V_PHP: ${{ steps.versions.outputs.php }}
+          V_MYSQL: ${{ steps.versions.outputs.mysql }}
         run: |
           icone() {
             case "$1" in
@@ -176,6 +194,8 @@ jobs:
           {
             echo "<!-- bot-migrations-agora -->"
             echo "## 🗄️ Bot migrations"
+            echo
+            echo "PHP \`$V_PHP\` · MySQL \`$V_MYSQL\`"
             echo
             echo "| Vérification | Résultat |"
             echo "|---|---|"

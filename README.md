@@ -27,7 +27,7 @@ Toutes les pages partagent une barre de navigation (logo vers l'accueil, liens C
 | `bin/migrate.php` | Outil en ligne de commande qui applique les migrations |
 | `tests/` | Jeu de données de test et test des pages (`smoke.sh`), utilisés par le bot |
 | `.github/workflows/migrations.yml` | Bot de gestion des migrations (GitHub Actions) |
-| `docker-compose.yml`, `docker/` | Environnement Docker : MySQL 8, migrations et application |
+| `docker-compose.yml`, `docker/` | Environnement Docker : MySQL 8.4, migrations et application |
 | `style.css` | Feuille de style : barre de navigation, cartes, tableaux, boutons, adaptation aux petits écrans |
 | `SimpleHandmade.otf` / `.ttf` | Police manuscrite des titres et du logo |
 | `agora.ico` | Favicon de l'accueil et de la liste des congrès |
@@ -35,7 +35,7 @@ Toutes les pages partagent une barre de navigation (logo vers l'accueil, liens C
 
 ## Prérequis
 
-- PHP 7.4 ou plus récent, avec l'extension `pdo_mysql`
+- PHP 8.1 ou plus récent, avec l'extension `pdo_mysql`
 - MySQL ou MariaDB
 - Un serveur local, par exemple XAMPP, MAMP, WAMP, ou `php -S`
 
@@ -68,7 +68,7 @@ docker compose up -d
 
 Cette commande démarre :
 
-- `db` : MySQL 8 avec la base `agora`, accessible sur `localhost:3307` (utilisateur `root`, mot de passe `root`). Les données sont conservées dans le volume Docker `agora_donnees-mysql` ;
+- `db` : MySQL 8.4 (LTS) avec la base `agora`, accessible sur `localhost:3307` (utilisateur `root`, mot de passe `root`). Les données sont conservées dans le volume Docker `agora_donnees-mysql` ;
 - `migrations` : applique les migrations en attente, puis s'arrête (relancé à chaque `docker compose up`) ;
 - `web` : l'application sur <http://localhost:8000>.
 
@@ -110,13 +110,28 @@ php bin/migrate.php check              # vérifie les fichiers, sans base de don
 
 Le workflow GitHub Actions `.github/workflows/migrations.yml` s'exécute sur chaque pull request et chaque push sur `main` :
 
-1. vérifie la syntaxe PHP (PHP 7.4 et 8.3) et les fichiers de migrations (nommage, numérotation continue, fichiers non vides) ;
+1. vérifie la syntaxe PHP (version minimale 8.1 et version de l'image Docker) et les fichiers de migrations (nommage, numérotation continue, fichiers non vides) ;
 2. bloque la PR si une migration déjà présente sur la branche cible a été modifiée, renommée ou supprimée ;
-3. sur MySQL 8 : installe tout le schéma depuis une base vide puis relance (rien ne doit se passer), applique les migrations de la branche cible puis celles de la PR, et vérifie que les deux schémas obtenus sont identiques ;
+3. sur la base MySQL de `docker-compose.yml` (même version qu'en local) : installe tout le schéma depuis une base vide puis relance (rien ne doit se passer), applique les migrations de la branche cible puis celles de la PR, et vérifie que les deux schémas obtenus sont identiques ;
 4. charge `tests/donnees_test.sql` et vérifie que les pages s'affichent sans erreur SQL (`tests/smoke.sh`) ;
 5. publie un rapport dans le résumé de l'exécution et en commentaire de la PR (un seul commentaire, mis à jour à chaque exécution).
 
-Pour bloquer la fusion d'une PR tant que le bot n'est pas au vert : *Settings → Branches → Branch protection rules* (ou *Rules → Rulesets*) sur `main`, et rendre obligatoires les vérifications « Migrations sur MySQL 8 », « Vérification des fichiers (PHP 7.4) » et « Vérification des fichiers (PHP 8.3) ».
+Pour bloquer la fusion d'une PR tant que le bot n'est pas au vert : *Settings → Branches → Branch protection rules* (ou *Rules → Rulesets*) sur `main`, et rendre obligatoires les vérifications « Migrations sur la base Docker », « Vérification des fichiers (PHP minimum) » et « Vérification des fichiers (PHP Docker) ».
+
+### Montées de version (Dependabot)
+
+Les versions sont définies à un seul endroit, et le bot les utilise aussi :
+
+| Outil | Version | Défini dans |
+|---|---|---|
+| MySQL | 8.4 (LTS) | `docker-compose.yml` |
+| PHP | 8.3 | `docker/php/Dockerfile` |
+| PHP minimal pris en charge | 8.1 | `.github/workflows/migrations.yml` (et ce README) |
+| Actions GitHub du bot | — | `.github/workflows/migrations.yml` |
+
+Dependabot (`.github/dependabot.yml`) vérifie chaque lundi s'il existe de nouvelles versions de l'image MySQL, de l'image PHP et des actions GitHub, et ouvre une PR pour chacune. Le bot de migrations teste alors le schéma et les pages avec la nouvelle version : si tout est vert, la PR peut être fusionnée. Les changements de version majeure (MySQL 9, PHP 9) sont ignorés : ils se préparent à la main, dans une PR dédiée.
+
+Après la fusion d'une montée de version de MySQL, `docker compose up -d` met à niveau la base existante au démarrage, sans perte de données. MySQL ne prend en charge que le passage d'une LTS à la suivante (8.0 → 8.4 → …) : ne pas sauter de LTS.
 
 Pour lancer le test des pages en local, après `migrate` sur une base de test : `mysql agora < tests/donnees_test.sql`, puis `tests/smoke.sh`.
 
