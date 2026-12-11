@@ -1,16 +1,29 @@
 <?php
+  // Données de connexion : variables d'environnement AGORA_DB_*,
+  // sinon valeurs par défaut (serveur local)
+  function dbConfig(){
+    $valeur = function($nom, $defaut){
+      $v = getenv($nom);
+      return ($v === false) ? $defaut : $v;
+    };
+    return array(
+      'serveur'     => $valeur('AGORA_DB_HOST', 'localhost'),
+      'port'        => $valeur('AGORA_DB_PORT', '3306'),
+      'bdd'         => $valeur('AGORA_DB_NAME', 'agora'),
+      'identifiant' => $valeur('AGORA_DB_USER', 'root'),
+      'password'    => $valeur('AGORA_DB_PASSWORD', 'root'),
+    );
+  }
+
   // Connexion en PDO
   function connect(){
-    // Données de connexion
-    $identifiant = "root";
-    $password = "root";
-    $serveur = "localhost";
-    $bdd = "agora";
+    $config = dbConfig();
 
     // Connexion
     $connexion = null;
     try{
-      $connexion = new PDO("mysql:host=".$serveur.";dbname=".$bdd, $identifiant, $password);
+      $connexion = new PDO("mysql:host=".$config['serveur'].";port=".$config['port'].";dbname=".$config['bdd'],
+                           $config['identifiant'], $config['password']);
       $connexion->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     }
     catch(PDOException $e){

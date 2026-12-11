@@ -1,0 +1,232 @@
+# Bot de gestion des migrations de la base agora (PHP / MySQL).
+#
+# À chaque pull request (et à chaque push sur main) :
+#   1. vérifie les fichiers de migrations (nommage, numérotation continue,
+#      fichiers non vides) et la syntaxe PHP du projet ;
+#   2. refuse toute modification, suppression ou renommage d'une migration
+#      déjà présente sur la branche cible : on ajoute une nouvelle migration ;
+#   3. sur un vrai MySQL 8 (mode ONLY_FULL_GROUP_BY actif) :
+#      - installation complète depuis une base vide, puis relance (doit être sans effet),
+#      - mise à jour : migrations de la branche cible, puis celles de la PR,
+#      - comparaison des deux schémas obtenus (ils doivent être identiques),
+#      - chargement d'un jeu de données et test des pages de l'application ;
+#   4. publie un rapport dans le résumé du job et en commentaire de la PR
+#      (un seul commentaire, mis à jour à chaque exécution).
+
+name: Bot migrations
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migrations-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verification:
+    name: Vérification des fichiers (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['7.4', '8.3']
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_mysql, mbstring
+          coverage: none
+
+      - name: Syntaxe PHP
+        run: |
+          find . -name '*.php' -not -path './.git/*' -print0 | xargs -0 -n1 php -l
+
+      - name: Nommage et numérotation des migrations
+        run: php bin/migrate.php check
+
+      - name: Migrations existantes non modifiées
+        if: github.event_name == 'pull_request'
+        run: |
+          # actions/checkout se place sur le commit de fusion de la PR :
+          # HEAD^1 est la branche cible, HEAD le résultat de la fusion.
+          modifiees=$(git diff --name-status --diff-filter=DMRT HEAD^1 HEAD -- 'migrations/*.sql')
+          if [ -n "$modifiees" ]; then
+            echo "::error::Une migration déjà présente sur la branche cible a été modifiée, renommée ou supprimée."
+            echo "$modifiees"
+            echo "Une migration publiée ne doit plus changer : annulez la modification et ajoutez une nouvelle migration V<NNN>__<description>.sql."
+            exit 1
+          fi
+          echo "Aucune migration existante modifiée."
+          git diff --name-only --diff-filter=A HEAD^1 HEAD -- 'migrations/*.sql' | sed 's/^/Nouvelle migration : /'
+
+  base-de-donnees:
+    name: Migrations sur MySQL 8
+    needs: verification
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: agora
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      AGORA_DB_HOST: 127.0.0.1
+      AGORA_DB_PORT: '3306'
+      AGORA_DB_USER: root
+      AGORA_DB_PASSWORD: root
+      AGORA_DB_NAME: agora
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, mbstring
+          coverage: none
+
+      - name: Préparation
+        run: |
+          echo "RAPPORT=$RUNNER_TEMP/rapport" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/rapport"
+          mysql -h127.0.0.1 -uroot -proot -e "CREATE DATABASE agora_maj"
+
+      - name: Migrations à appliquer (simulation)
+        id: simulation
+        run: php bin/migrate.php migrate --dry-run | tee "$RAPPORT/simulation.txt"
+
+      - name: Installation complète depuis une base vide
+        id: installation
+        run: |
+          php bin/migrate.php migrate | tee "$RAPPORT/installation.txt"
+          echo "--- Deuxième exécution (doit être sans effet) ---"
+          php bin/migrate.php migrate | tee -a "$RAPPORT/installation.txt"
+          grep -q "aucune migration en attente" "$RAPPORT/installation.txt"
+          php bin/migrate.php status --format=markdown > "$RAPPORT/etat.md"
+
+      - name: Mise à jour depuis la branche cible
+        id: mise-a-jour
+        if: github.event_name == 'pull_request'
+        env:
+          AGORA_DB_NAME: agora_maj
+        run: |
+          git worktree add "$RUNNER_TEMP/cible" HEAD^1
+          if [ -f "$RUNNER_TEMP/cible/bin/migrate.php" ]; then
+            echo "--- Migrations de la branche cible ---"
+            php "$RUNNER_TEMP/cible/bin/migrate.php" migrate
+          else
+            echo "La branche cible n'a pas encore de migrations : mise à jour depuis une base vide."
+          fi
+          echo "--- Migrations de la PR ---"
+          php bin/migrate.php migrate
+
+      - name: Schémas identiques (installation complète / mise à jour)
+        id: schemas
+        if: github.event_name == 'pull_request'
+        run: |
+          schema() {
+            mysqldump -h127.0.0.1 -uroot -proot --no-data --skip-comments --no-tablespaces "$1" \
+              | sed -E 's/ AUTO_INCREMENT=[0-9]+//'
+          }
+          schema agora > "$RAPPORT/schema_installation.sql"
+          schema agora_maj > "$RAPPORT/schema_mise_a_jour.sql"
+          diff -u "$RAPPORT/schema_installation.sql" "$RAPPORT/schema_mise_a_jour.sql"
+
+      - name: Test des pages de l'application
+        id: pages
+        run: |
+          mysql -h127.0.0.1 -uroot -proot agora < tests/donnees_test.sql
+          tests/smoke.sh | tee "$RAPPORT/pages.txt"
+
+      - name: Rapport
+        if: always()
+        env:
+          R_SIMULATION: ${{ steps.simulation.outcome }}
+          R_INSTALLATION: ${{ steps.installation.outcome }}
+          R_MISE_A_JOUR: ${{ steps.mise-a-jour.outcome }}
+          R_SCHEMAS: ${{ steps.schemas.outcome }}
+          R_PAGES: ${{ steps.pages.outcome }}
+        run: |
+          icone() {
+            case "$1" in
+              success) echo "✅" ;; failure) echo "❌" ;; skipped|'') echo "➖" ;; *) echo "⚠️" ;;
+            esac
+          }
+          {
+            echo "<!-- bot-migrations-agora -->"
+            echo "## 🗄️ Bot migrations"
+            echo
+            echo "| Vérification | Résultat |"
+            echo "|---|---|"
+            echo "| Installation complète depuis une base vide, puis relance sans effet | $(icone "$R_INSTALLATION") |"
+            echo "| Mise à jour depuis la branche cible | $(icone "$R_MISE_A_JOUR") |"
+            echo "| Schéma identique dans les deux cas | $(icone "$R_SCHEMAS") |"
+            echo "| Pages de l'application avec le schéma migré | $(icone "$R_PAGES") |"
+            echo
+            if [ -s "$RAPPORT/etat.md" ]; then
+              echo "### Migrations"
+              echo
+              cat "$RAPPORT/etat.md"
+              echo
+            fi
+            if [ -s "$RAPPORT/pages.txt" ]; then
+              echo "<details><summary>Test des pages</summary>"
+              echo
+              echo '```'
+              cat "$RAPPORT/pages.txt"
+              echo '```'
+              echo "</details>"
+              echo
+            fi
+            if [ -s "$RAPPORT/simulation.txt" ]; then
+              echo "<details><summary>Requêtes SQL exécutées</summary>"
+              echo
+              echo '```sql'
+              cat "$RAPPORT/simulation.txt"
+              echo '```'
+              echo "</details>"
+              echo
+            fi
+            echo "_[Détails de l'exécution](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})_"
+          } > "$RAPPORT/commentaire.md"
+          cat "$RAPPORT/commentaire.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commentaire sur la PR
+        # Les PR venant d'un fork n'ont pas le droit d'écrire : le rapport reste dans le résumé du job.
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('fs');
+            const corps = fs.readFileSync(`${process.env.RAPPORT}/commentaire.md`, 'utf8');
+            const marqueur = '<!-- bot-migrations-agora -->';
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const commentaires = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const existant = commentaires.find(c => c.user.type === 'Bot' && c.body.includes(marqueur));
+            if (existant) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existant.id, body: corps });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body: corps });
+            }
