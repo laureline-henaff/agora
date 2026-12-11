@@ -44,7 +44,7 @@ jobs:
           - cible: Docker
             php: ''
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 2
 
@@ -100,7 +100,7 @@ jobs:
       AGORA_DB_PASSWORD: root
       AGORA_DB_NAME: agora
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 2
 
@@ -235,7 +235,7 @@ jobs:
       - name: Commentaire sur la PR
         # Les PR venant d'un fork n'ont pas le droit d'écrire : le rapport reste dans le résumé du job.
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const fs = require('fs');
