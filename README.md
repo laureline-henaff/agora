@@ -22,7 +22,11 @@ Toutes les pages partagent une barre de navigation (logo vers l'accueil, liens C
 | `congres.php` | Page « Liste des congrès » |
 | `activites.php` | Page « Activités » |
 | `fonctions.php` | Fonctions d'affichage : haut et bas de page communs (`afficherEntete`, `afficherPied`), tableaux (`afficherCongres`, `afficherActivites`), mise en forme des dates et des prix |
-| `utils.php` | Accès à la base en PDO : `connect`, `disconnect`, `execute`, `query` |
+| `utils.php` | Accès à la base en PDO : `dbConfig`, `connect`, `disconnect`, `execute`, `query` |
+| `migrations/` | Migrations SQL versionnées du schéma (`V001__…sql`, `V002__…sql`…) |
+| `bin/migrate.php` | Outil en ligne de commande qui applique les migrations |
+| `tests/` | Jeu de données de test et test des pages (`smoke.sh`), utilisés par le bot |
+| `.github/workflows/migrations.yml` | Bot de gestion des migrations (GitHub Actions) |
 | `style.css` | Feuille de style : barre de navigation, cartes, tableaux, boutons, adaptation aux petits écrans |
 | `SimpleHandmade.otf` / `.ttf` | Police manuscrite des titres et du logo |
 | `agora.ico` | Favicon de l'accueil et de la liste des congrès |
@@ -41,21 +45,56 @@ Toutes les pages partagent une barre de navigation (logo vers l'accueil, liens C
    git clone https://github.com/laureline-henaff/agora.git
    cd agora
    ```
-2. Créer une base de données nommée `agora`. Elle doit contenir au minimum les tables :
-   - `congres` : `CODECONGRES`, `VILLECONGRES`, `NUMEDITIONCONGRES`, `DTDEBUTCONGRES`, `DTFINCONGRES`
-   - `activites` : `CODEACTIVITE`, `NOMACTIVITE`, `PRIXACTIVITE`
-   - `proposer` : `CODECONGRES`, `CODEACTIVITE` (table d'association entre congrès et activités)
-3. Adapter les identifiants de connexion dans `utils.php`. Par défaut : hôte `localhost`, utilisateur `root`, mot de passe `root`, base `agora`.
+2. Créer une base de données vide nommée `agora`, puis créer les tables avec les migrations :
+   ```bash
+   php bin/migrate.php migrate
+   ```
+   Les tables créées sont `congres`, `activites` et `proposer` (table d'association entre congrès et activités).
+3. Identifiants de connexion : par défaut hôte `localhost`, port `3306`, utilisateur `root`, mot de passe `root`, base `agora`. Pour les changer sans toucher au code, définir les variables d'environnement `AGORA_DB_HOST`, `AGORA_DB_PORT`, `AGORA_DB_NAME`, `AGORA_DB_USER` et `AGORA_DB_PASSWORD` (sinon, modifier les valeurs par défaut dans `dbConfig()` de `utils.php`).
 4. Lancer le serveur :
    ```bash
    php -S localhost:8000
    ```
 5. Ouvrir <http://localhost:8000/index.php>.
 
+## Migrations de la base
+
+Le schéma de la base évolue uniquement par des **migrations** : des fichiers SQL du dossier `migrations/`, appliqués dans l'ordre et enregistrés dans la table `schema_migrations` (avec l'empreinte SHA-256 de chaque fichier).
+
+```bash
+php bin/migrate.php status             # migrations appliquées / en attente
+php bin/migrate.php migrate --dry-run  # requêtes qui seraient exécutées
+php bin/migrate.php migrate            # applique les migrations en attente
+php bin/migrate.php check              # vérifie les fichiers, sans base de données
+```
+
+**Ajouter une migration** : créer `migrations/V<NNN>__<description>.sql` avec le numéro suivant (ex. `V002__ajout_colonne_theme_congres.sql`), description en minuscules avec des `_`. Règles :
+
+- une migration déjà fusionnée sur `main` ne se modifie plus et ne se supprime plus : pour corriger, on ajoute une nouvelle migration ;
+- MySQL valide immédiatement les `CREATE`, `ALTER` et `DROP` : si une requête échoue au milieu d'un fichier, les précédentes restent appliquées. Préférer des migrations courtes ;
+- `DELIMITER` (procédures stockées, triggers) n'est pas pris en charge.
+
+**Base existante** créée avant les migrations : `V001` utilise `CREATE TABLE IF NOT EXISTS`, donc `php bin/migrate.php migrate` ne touche pas aux tables existantes. Pour simplement enregistrer `V001` comme appliquée sans l'exécuter : `php bin/migrate.php baseline 1`.
+
+`bin/migrate.php` ne fonctionne qu'en ligne de commande (il répond 403 depuis le navigateur). Les fichiers `.htaccess` de `bin/`, `migrations/` et `tests/` en bloquent l'accès sous Apache (XAMPP, WAMP, MAMP).
+
+### Bot de migrations
+
+Le workflow GitHub Actions `.github/workflows/migrations.yml` s'exécute sur chaque pull request et chaque push sur `main` :
+
+1. vérifie la syntaxe PHP (PHP 7.4 et 8.3) et les fichiers de migrations (nommage, numérotation continue, fichiers non vides) ;
+2. bloque la PR si une migration déjà présente sur la branche cible a été modifiée, renommée ou supprimée ;
+3. sur MySQL 8 : installe tout le schéma depuis une base vide puis relance (rien ne doit se passer), applique les migrations de la branche cible puis celles de la PR, et vérifie que les deux schémas obtenus sont identiques ;
+4. charge `tests/donnees_test.sql` et vérifie que les pages s'affichent sans erreur SQL (`tests/smoke.sh`) ;
+5. publie un rapport dans le résumé de l'exécution et en commentaire de la PR (un seul commentaire, mis à jour à chaque exécution).
+
+Pour bloquer la fusion d'une PR tant que le bot n'est pas au vert : *Settings → Branches → Branch protection rules* (ou *Rules → Rulesets*) sur `main`, et rendre obligatoires les vérifications « Migrations sur MySQL 8 », « Vérification des fichiers (PHP 7.4) » et « Vérification des fichiers (PHP 8.3) ».
+
+Pour lancer le test des pages en local, après `migrate` sur une base de test : `mysql agora < tests/donnees_test.sql`, puis `tests/smoke.sh`.
+
 ## Limites connues
 
-- Les identifiants de la base sont écrits en dur dans `utils.php`. Il vaudrait mieux les placer dans un fichier de configuration ignoré par Git.
+- Sans variables d'environnement, les identifiants par défaut de la base (`root` / `root`) restent écrits dans `utils.php`.
 - Le bouton « Activités » de la liste des congrès ne filtre pas par congrès : `activites.php` affiche toutes les activités.
 - Le bloc `$_POST['congres']` de `activites.php` n'applique pas de filtre non plus. Il charge la valeur reçue, puis l'écrase. Aucun formulaire du site n'envoie d'ailleurs cette valeur.
-- La requête de `activites.php` fait un `SELECT *` avec `GROUP BY activites.CODEACTIVITE`. Elle peut être refusée par MySQL 5.7+ quand le mode `ONLY_FULL_GROUP_BY` est actif (c'est le cas par défaut).
 - La fonction `execute()` de `utils.php` utilise `$connexion` et `$sql` sans les recevoir en paramètres. Elle n'est appelée nulle part.

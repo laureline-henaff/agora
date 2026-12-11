@@ -18,10 +18,10 @@
 
         if($connexion){
           // Faire la requête SQL
-          $sql = "SELECT * FROM congres, proposer, activites
+          $sql = "SELECT DISTINCT activites.CODEACTIVITE, activites.NOMACTIVITE, activites.PRIXACTIVITE
+          FROM congres, proposer, activites
           WHERE activites.CODEACTIVITE = proposer.CODEACTIVITE
             AND proposer.CODECONGRES = congres.CODECONGRES
-            GROUP BY activites.CODEACTIVITE
             ORDER BY activites.PRIXACTIVITE";
 
           // Interroger la BDD
