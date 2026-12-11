@@ -13,6 +13,7 @@
 #      - chargement d'un jeu de données et test des pages de l'application ;
 #   4. publie un rapport dans le résumé du job et en commentaire de la PR
 #      (un seul commentaire, mis à jour à chaque exécution).
+#   5. fusionne automatiquement les PR de Dependabot quand tout est au vert.
 
 name: Bot migrations
 
@@ -250,3 +251,39 @@ jobs:
             } else {
               await github.rest.issues.createComment({ owner, repo, issue_number, body: corps });
             }
+
+  # Fusion automatique des PR de Dependabot une fois le bot au vert.
+  # Conditions : PR ouverte par Dependabot, exécution déclenchée par Dependabot
+  # (pas par une personne qui aurait poussé sur sa branche), tous les commits
+  # signés Dependabot, et commit de tête inchangé depuis les vérifications.
+  fusion-dependabot:
+    name: Fusion automatique (Dependabot)
+    needs: [verification, base-de-donnees]
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.user.login == 'dependabot[bot]'
+      && github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Fusion de la PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPOT: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          auteurs=$(gh api "repos/$DEPOT/pulls/$PR/commits?per_page=100" --jq '[.[] | .author.login // "inconnu"] | unique | join(", ")')
+          if [ "$auteurs" != "dependabot[bot]" ]; then
+            echo "::notice::La PR contient des commits d'autres auteurs ($auteurs) : fusion manuelle."
+            exit 0
+          fi
+          # sha : GitHub refuse la fusion si la PR a changé depuis les vérifications
+          if gh api -X PUT "repos/$DEPOT/pulls/$PR/merge" -f merge_method=squash -f sha="$SHA" --jq '"PR fusionnée : " + .sha'; then
+            exit 0
+          fi
+          gh api "repos/$DEPOT/issues/$PR/comments" -f body="⚠️ Le bot de migrations est au vert mais la fusion automatique a échoué (par exemple, GitHub n'autorise pas le bot à fusionner une PR qui modifie les fichiers de \`.github/workflows/\`). Fusionnez cette PR à la main." >/dev/null
+          echo "::error::Fusion automatique impossible : un commentaire a été ajouté à la PR."
+          exit 1

@@ -78,7 +78,7 @@ Commandes utiles :
 |---|---|
 | `docker compose run --rm demo` | Charge le jeu de données de démonstration (une seule fois) |
 | `docker compose run --rm migrations php bin/migrate.php status` | État des migrations |
-| `docker compose up -d` | Applique les nouvelles migrations après un `git pull` |
+| `docker compose up -d --build` | Après un `git pull` : applique les nouvelles migrations et les nouvelles versions de PHP et MySQL |
 | `docker compose logs migrations` | Journal de la dernière exécution des migrations |
 | `docker compose down` | Arrête les conteneurs (les données restent) |
 | `docker compose down -v` | Arrête tout et **supprime la base** |
@@ -114,7 +114,8 @@ Le workflow GitHub Actions `.github/workflows/migrations.yml` s'exécute sur cha
 2. bloque la PR si une migration déjà présente sur la branche cible a été modifiée, renommée ou supprimée ;
 3. sur la base MySQL de `docker-compose.yml` (même version qu'en local) : installe tout le schéma depuis une base vide puis relance (rien ne doit se passer), applique les migrations de la branche cible puis celles de la PR, et vérifie que les deux schémas obtenus sont identiques ;
 4. charge `tests/donnees_test.sql` et vérifie que les pages s'affichent sans erreur SQL (`tests/smoke.sh`) ;
-5. publie un rapport dans le résumé de l'exécution et en commentaire de la PR (un seul commentaire, mis à jour à chaque exécution).
+5. publie un rapport dans le résumé de l'exécution et en commentaire de la PR (un seul commentaire, mis à jour à chaque exécution) ;
+6. fusionne automatiquement les PR de Dependabot quand tout est au vert (voir ci-dessous).
 
 Pour bloquer la fusion d'une PR tant que le bot n'est pas au vert : *Settings → Branches → Branch protection rules* (ou *Rules → Rulesets*) sur `main`, et rendre obligatoires les vérifications « Migrations sur la base Docker », « Vérification des fichiers (PHP minimum) » et « Vérification des fichiers (PHP Docker) ».
 
@@ -125,13 +126,15 @@ Les versions sont définies à un seul endroit, et le bot les utilise aussi :
 | Outil | Version | Défini dans |
 |---|---|---|
 | MySQL | 8.4 (LTS) | `docker-compose.yml` |
-| PHP | 8.3 | `docker/php/Dockerfile` |
+| PHP | 8.6 | `docker/php/Dockerfile` |
 | PHP minimal pris en charge | 8.1 | `.github/workflows/migrations.yml` (et ce README) |
 | Actions GitHub du bot | — | `.github/workflows/migrations.yml` |
 
-Dependabot (`.github/dependabot.yml`) vérifie chaque lundi s'il existe de nouvelles versions de l'image MySQL, de l'image PHP et des actions GitHub, et ouvre une PR pour chacune. Le bot de migrations teste alors le schéma et les pages avec la nouvelle version : si tout est vert, la PR peut être fusionnée. Les changements de version majeure (MySQL 9, PHP 9) sont ignorés : ils se préparent à la main, dans une PR dédiée.
+Dependabot (`.github/dependabot.yml`) vérifie chaque lundi s'il existe de nouvelles versions de l'image MySQL, de l'image PHP et des actions GitHub, et ouvre une PR pour chacune. Le bot de migrations teste alors le schéma et les pages avec la nouvelle version, puis **fusionne automatiquement la PR si tout est vert** (job « Fusion automatique (Dependabot) »). Si un test échoue, la PR reste ouverte pour être corrigée à la main.
 
-Après la fusion d'une montée de version de MySQL, `docker compose up -d` met à niveau la base existante au démarrage, sans perte de données. MySQL ne prend en charge que le passage d'une LTS à la suivante (8.0 → 8.4 → …) : ne pas sauter de LTS.
+La fusion automatique n'a lieu que si la PR a été ouverte par Dependabot et ne contient que ses commits : dès qu'une personne pousse sur la branche, la PR doit être fusionnée à la main. GitHub peut aussi refuser au bot la fusion d'une PR qui modifie `.github/workflows/` (mises à jour des actions) : le bot l'indique alors en commentaire de la PR. Les changements de version majeure (MySQL 9, PHP 9) sont ignorés : ils se préparent à la main, dans une PR dédiée.
+
+Après un `git pull` qui apporte une montée de version, lancer `docker compose up -d --build` : `--build` reconstruit l'image PHP, et MySQL met à niveau la base existante au démarrage, sans perte de données. MySQL ne prend en charge que le passage d'une LTS à la suivante (8.0 → 8.4 → …) : ne pas sauter de LTS.
 
 Pour lancer le test des pages en local, après `migrate` sur une base de test : `mysql agora < tests/donnees_test.sql`, puis `tests/smoke.sh`.
 
