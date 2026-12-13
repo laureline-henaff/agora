@@ -121,14 +121,17 @@ Pour bloquer la fusion d'une PR tant que le bot n'est pas au vert : *Settings �
 
 ### Montées de version
 
-Les versions sont définies à un seul endroit, et le bot les utilise aussi :
+Les versions de PHP et de MySQL proviennent du [Dockerfile PHP](docker/php/Dockerfile), de [Docker Compose](docker-compose.yml) et de la matrice du [workflow de migrations](.github/workflows/migrations.yml). Ce workflow déclare aussi les versions des actions GitHub qu’il utilise.
 
-| Outil | Version | Défini dans |
-|---|---|---|
-| MySQL | 8.4 (LTS) | `docker-compose.yml` |
-| PHP | 8.6 | `docker/php/Dockerfile` |
-| PHP minimal pris en charge | 8.1 | `.github/workflows/migrations.yml` (et ce README) |
-| Actions GitHub du bot | — | `.github/workflows/migrations.yml` |
+<!-- readme-sync:start -->
+
+| Tool | Version |
+| --- | --- |
+| PHP (minimum pris en charge) | `8.1` |
+| PHP (Docker) | `8.6` |
+| MySQL (Docker, LTS) | `8.4` |
+
+<!-- readme-sync:end -->
 
 Le workflow **Bot migrations** contrôle les PR et vérifie chaque lundi les images Docker officielles. Il conserve la version majeure de PHP et la série MySQL 8.4 LTS. Les images candidates sont testées avec les migrations SQL et les pages de l’application avant l’ouverture et la tentative de fusion de la PR. Le lancement manuel simule la mise à jour par défaut. Cochez `publier` pour autoriser la publication.
 
