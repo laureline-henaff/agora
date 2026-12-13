@@ -13,7 +13,8 @@
 #      - chargement d'un jeu de données et test des pages de l'application ;
 #   4. publie un rapport dans le résumé du job et en commentaire de la PR
 #      (un seul commentaire, mis à jour à chaque exécution).
-#   5. fusionne automatiquement les PR de Dependabot quand tout est au vert.
+# Le lundi, le bot teste, propose et fusionne les mises à jour des images Docker.
+# Les nouvelles versions majeures des actions sont proposées pour revue.
 
 name: Bot migrations
 
@@ -21,17 +22,82 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: '20 6 * * 1'
   workflow_dispatch:
+    inputs:
+      publier:
+        description: Ouvrir les PR après validation
+        type: boolean
+        default: false
+
+defaults:
+  run:
+    shell: bash
 
 permissions:
   contents: read
 
 concurrency:
   group: migrations-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  preparer:
+    name: Rechercher les mises à jour
+    if: github.event_name == 'pull_request' || (github.ref_name == github.event.repository.default_branch && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      images: ${{ steps.candidat.outputs.images }}
+      actions: ${{ steps.candidat.outputs.actions }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Vérifier les fichiers modifiés
+        id: perimetre
+        if: github.event_name == 'pull_request'
+        run: |
+          if ! git diff --quiet HEAD^1 HEAD -- .github/scripts/versions-agora.py .github/workflows/migrations.yml; then
+            echo "bot=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Préparer les versions candidates
+        if: github.event_name != 'pull_request' || steps.perimetre.outputs.bot == 'true'
+        id: candidat
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dossier="$RUNNER_TEMP/candidat"
+          mkdir -p "$dossier"
+          python3 .github/scripts/versions-agora.py --actions-report "$dossier/actions.md" \
+            --actions-candidate "$dossier/migrations.yml"
+          git diff --check
+          git diff -- docker/php/Dockerfile docker-compose.yml > "$dossier/images.patch"
+          if [[ -s "$dossier/images.patch" ]]; then
+            echo "images=true" >> "$GITHUB_OUTPUT"
+            git diff --stat >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ -s "$dossier/actions.md" ]]; then
+            echo "actions=true" >> "$GITHUB_OUTPUT"
+            printf '### Actions GitHub à mettre à jour\n\n' >> "$GITHUB_STEP_SUMMARY"
+            cat "$dossier/actions.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        if: steps.candidat.outputs.images == 'true' || steps.candidat.outputs.actions == 'true'
+        with:
+          name: candidat-agora
+          path: ${{ runner.temp }}/candidat/
+          if-no-files-found: error
+          retention-days: 7
+
   verification:
+    needs: preparer
+    if: "!cancelled() && (needs.preparer.result == 'success' || needs.preparer.result == 'skipped')"
     name: Vérification des fichiers (PHP ${{ matrix.cible }})
     runs-on: ubuntu-latest
     strategy:
@@ -41,13 +107,24 @@ jobs:
           # Version minimale prise en charge (voir Prérequis dans le README)
           - cible: minimum
             php: '8.1'
-          # Version de l'image docker/php/Dockerfile (mise à jour par Dependabot)
+          # Version de l'image docker/php/Dockerfile (mise à jour par le bot)
           - cible: Docker
             php: ''
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        if: needs.preparer.outputs.images == 'true'
+        with:
+          name: candidat-agora
+          path: ${{ runner.temp }}/candidat
+
+      - name: Appliquer les versions Docker candidates
+        if: needs.preparer.outputs.images == 'true'
+        run: git apply "$RUNNER_TEMP/candidat/images.patch"
 
       - name: Version de PHP
         id: versions
@@ -89,7 +166,8 @@ jobs:
 
   base-de-donnees:
     name: Migrations sur la base Docker
-    needs: verification
+    needs: [preparer, verification]
+    if: "!cancelled() && needs.verification.result == 'success'"
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -104,6 +182,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        if: needs.preparer.outputs.images == 'true'
+        with:
+          name: candidat-agora
+          path: ${{ runner.temp }}/candidat
+
+      - name: Appliquer les versions Docker candidates
+        if: needs.preparer.outputs.images == 'true'
+        run: git apply "$RUNNER_TEMP/candidat/images.patch"
 
       - name: Versions (docker-compose.yml et docker/php/Dockerfile)
         id: versions
@@ -122,11 +211,18 @@ jobs:
 
       # Même service « db » qu'en local : une mise à jour de l'image MySQL
       # dans docker-compose.yml est donc testée ici automatiquement.
+      - name: Créer le dossier du rapport
+        run: |
+          echo "RAPPORT=$RUNNER_TEMP/rapport" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/rapport"
+
+      - name: Construire l’image PHP candidate
+        if: needs.preparer.outputs.images == 'true'
+        run: docker compose build migrations
+
       - name: Démarrage de la base (${{ steps.versions.outputs.mysql }})
         run: |
           docker compose up -d --wait db
-          echo "RAPPORT=$RUNNER_TEMP/rapport" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/rapport"
           docker compose exec -T db mysql -uroot -proot -e "SELECT VERSION(); CREATE DATABASE agora_maj"
 
       - name: Migrations à appliquer (simulation)
@@ -144,11 +240,16 @@ jobs:
 
       - name: Mise à jour depuis la branche cible
         id: mise-a-jour
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || needs.preparer.outputs.images == 'true'
         env:
           AGORA_DB_NAME: agora_maj
+          EVENEMENT: ${{ github.event_name }}
         run: |
-          git worktree add "$RUNNER_TEMP/cible" HEAD^1
+          cible=HEAD
+          if [[ "$EVENEMENT" == pull_request ]]; then
+            cible=HEAD^1
+          fi
+          git worktree add "$RUNNER_TEMP/cible" "$cible"
           if [ -f "$RUNNER_TEMP/cible/bin/migrate.php" ]; then
             echo "--- Migrations de la branche cible ---"
             php "$RUNNER_TEMP/cible/bin/migrate.php" migrate
@@ -160,7 +261,7 @@ jobs:
 
       - name: Schémas identiques (installation complète / mise à jour)
         id: schemas
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || needs.preparer.outputs.images == 'true'
         run: |
           schema() {
             docker compose exec -T db mysqldump -uroot -proot --no-data --skip-comments --no-tablespaces "$1" \
@@ -177,7 +278,7 @@ jobs:
           tests/smoke.sh | tee "$RAPPORT/pages.txt"
 
       - name: Rapport
-        if: always()
+        if: always() && env.RAPPORT != ''
         env:
           R_SIMULATION: ${{ steps.simulation.outcome }}
           R_INSTALLATION: ${{ steps.installation.outcome }}
@@ -235,7 +336,7 @@ jobs:
 
       - name: Commentaire sur la PR
         # Les PR venant d'un fork n'ont pas le droit d'écrire : le rapport reste dans le résumé du job.
-        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: always() && env.RAPPORT != '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/github-script@v9
         with:
           script: |
@@ -252,38 +353,106 @@ jobs:
               await github.rest.issues.createComment({ owner, repo, issue_number, body: corps });
             }
 
-  # Fusion automatique des PR de Dependabot une fois le bot au vert.
-  # Conditions : PR ouverte par Dependabot, exécution déclenchée par Dependabot
-  # (pas par une personne qui aurait poussé sur sa branche), tous les commits
-  # signés Dependabot, et commit de tête inchangé depuis les vérifications.
-  fusion-dependabot:
-    name: Fusion automatique (Dependabot)
-    needs: [verification, base-de-donnees]
-    if: >-
-      github.event_name == 'pull_request'
-      && github.event.pull_request.user.login == 'dependabot[bot]'
-      && github.actor == 'dependabot[bot]'
+  publier-images:
+    name: Publier les mises à jour Docker
+    needs: [preparer, verification, base-de-donnees]
+    if: needs.preparer.outputs.images == 'true' && (github.event_name == 'schedule' || inputs.publier)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
       pull-requests: write
     steps:
-      - name: Fusion de la PR
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: candidat-agora
+          path: ${{ runner.temp }}/candidat
+
+      - name: Ouvrir et fusionner la PR validée
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DEPOT: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.repository.default_branch }}
         run: |
-          auteurs=$(gh api "repos/$DEPOT/pulls/$PR/commits?per_page=100" --jq '[.[] | .author.login // "inconnu"] | unique | join(", ")')
-          if [ "$auteurs" != "dependabot[bot]" ]; then
-            echo "::notice::La PR contient des commits d'autres auteurs ($auteurs) : fusion manuelle."
+          existante=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$BASE&per_page=100" \
+            --jq '.[] | select(.head.ref | test("^(automation/agora-images-|dependabot/)")) | .html_url')
+          if [[ -n "$existante" ]]; then
+            printf 'Une PR de mise à jour est déjà ouverte :\n%s\n' "$existante" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          # sha : GitHub refuse la fusion si la PR a changé depuis les vérifications
-          if gh api -X PUT "repos/$DEPOT/pulls/$PR/merge" -f merge_method=squash -f sha="$SHA" --jq '"PR fusionnée : " + .sha'; then
+          actuelle=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BASE" --jq .object.sha)
+          if [[ "$actuelle" != "$GITHUB_SHA" ]]; then
+            echo "La branche cible a avancé depuis les tests." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          gh api "repos/$DEPOT/issues/$PR/comments" -f body="⚠️ Le bot de migrations est au vert mais la fusion automatique a échoué (par exemple, GitHub n'autorise pas le bot à fusionner une PR qui modifie les fichiers de \`.github/workflows/\`). Fusionnez cette PR à la main." >/dev/null
-          echo "::error::Fusion automatique impossible : un commentaire a été ajouté à la PR."
-          exit 1
+          git apply --index "$RUNNER_TEMP/candidat/images.patch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Mettre à jour les images PHP et MySQL"
+          branche="automation/agora-images-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$branche"
+          pr=$(gh pr create --base "$BASE" --head "$branche" --title "Mettre à jour les images PHP et MySQL" \
+            --body "Vérifications PHP, migrations SQL et tests des pages réussis. Exécution : $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          echo "$pr" >> "$GITHUB_STEP_SUMMARY"
+          actuelle=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BASE" --jq .object.sha)
+          if [[ "$actuelle" != "$GITHUB_SHA" ]]; then
+            echo "La branche cible a avancé : la PR reste ouverte." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! gh pr merge "$pr" --squash --match-head-commit "$(git rev-parse HEAD)"; then
+            echo "GitHub a refusé la fusion automatique : la PR reste ouverte." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  proposer-actions:
+    name: Proposer les mises à jour des actions GitHub
+    needs: [preparer, verification, base-de-donnees, publier-images]
+    if: "!cancelled() && needs.base-de-donnees.result == 'success' && needs.preparer.outputs.actions == 'true' && (github.event_name == 'schedule' || inputs.publier)"
+    # La fusion des images avance la branche : la proposition d’actions sera recalculée.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: candidat-agora
+          path: ${{ runner.temp }}/candidat
+
+      - name: Ouvrir une PR pour les actions GitHub
+        env:
+          GH_TOKEN: ${{ secrets.AGORA_WORKFLOWS_TOKEN }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          rapport="$RUNNER_TEMP/candidat/actions.md"
+          cat "$rapport" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "AGORA_WORKFLOWS_TOKEN est nécessaire pour publier la PR de workflow. Le fichier candidat est disponible dans les artefacts." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          existante=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$BASE&per_page=100" \
+            --jq '.[] | select(.head.ref | startswith("automation/agora-actions-")) | .html_url')
+          if [[ -n "$existante" ]]; then
+            printf 'Une PR pour les actions est déjà ouverte :\n%s\n' "$existante" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          actuelle=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BASE" --jq .object.sha)
+          if [[ "$actuelle" != "$GITHUB_SHA" ]]; then
+            echo "La branche cible a avancé : la proposition sera recalculée." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cp "$RUNNER_TEMP/candidat/migrations.yml" .github/workflows/migrations.yml
+          git add .github/workflows/migrations.yml
+          git diff --cached --check
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Mettre à jour les actions GitHub"
+          branche="automation/agora-actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$branche"
+          gh pr create --base "$BASE" --head "$branche" --title "Mettre à jour les actions GitHub" --body-file "$rapport" >> "$GITHUB_STEP_SUMMARY"
