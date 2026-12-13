@@ -26,7 +26,7 @@ Toutes les pages partagent une barre de navigation (logo vers l'accueil, liens C
 | `migrations/` | Migrations SQL versionnées du schéma (`V001__…sql`, `V002__…sql`…) |
 | `bin/migrate.php` | Outil en ligne de commande qui applique les migrations |
 | `tests/` | Jeu de données de test et test des pages (`smoke.sh`), utilisés par le bot |
-| `.github/workflows/migrations.yml` | Bot de gestion des migrations (GitHub Actions) |
+| `.github/workflows/migrations.yml` | Bot unique pour les migrations SQL et les mises à jour Docker et GitHub Actions |
 | `docker-compose.yml`, `docker/` | Environnement Docker : MySQL 8.4, migrations et application |
 | `style.css` | Feuille de style : barre de navigation, cartes, tableaux, boutons, adaptation aux petits écrans |
 | `SimpleHandmade.otf` / `.ttf` | Police manuscrite des titres et du logo |
@@ -115,11 +115,11 @@ Le workflow GitHub Actions `.github/workflows/migrations.yml` s'exécute sur cha
 3. sur la base MySQL de `docker-compose.yml` (même version qu'en local) : installe tout le schéma depuis une base vide puis relance (rien ne doit se passer), applique les migrations de la branche cible puis celles de la PR, et vérifie que les deux schémas obtenus sont identiques ;
 4. charge `tests/donnees_test.sql` et vérifie que les pages s'affichent sans erreur SQL (`tests/smoke.sh`) ;
 5. publie un rapport dans le résumé de l'exécution et en commentaire de la PR (un seul commentaire, mis à jour à chaque exécution) ;
-6. fusionne automatiquement les PR de Dependabot quand tout est au vert (voir ci-dessous).
+6. vérifie chaque semaine les mises à jour Docker et GitHub Actions (voir ci-dessous).
 
 Pour bloquer la fusion d'une PR tant que le bot n'est pas au vert : *Settings → Branches → Branch protection rules* (ou *Rules → Rulesets*) sur `main`, et rendre obligatoires les vérifications « Migrations sur la base Docker », « Vérification des fichiers (PHP minimum) » et « Vérification des fichiers (PHP Docker) ».
 
-### Montées de version (Dependabot)
+### Montées de version
 
 Les versions sont définies à un seul endroit, et le bot les utilise aussi :
 
@@ -130,9 +130,9 @@ Les versions sont définies à un seul endroit, et le bot les utilise aussi :
 | PHP minimal pris en charge | 8.1 | `.github/workflows/migrations.yml` (et ce README) |
 | Actions GitHub du bot | — | `.github/workflows/migrations.yml` |
 
-Dependabot (`.github/dependabot.yml`) vérifie chaque lundi s'il existe de nouvelles versions de l'image MySQL, de l'image PHP et des actions GitHub, et ouvre une PR pour chacune. Le bot de migrations teste alors le schéma et les pages avec la nouvelle version, puis **fusionne automatiquement la PR si tout est vert** (job « Fusion automatique (Dependabot) »). Si un test échoue, la PR reste ouverte pour être corrigée à la main.
+Le workflow **Bot migrations** contrôle les PR et vérifie chaque lundi les images Docker officielles. Il conserve la version majeure de PHP et la série MySQL 8.4 LTS. Les images candidates sont testées avec les migrations SQL et les pages de l’application avant l’ouverture et la tentative de fusion de la PR. Le lancement manuel simule la mise à jour par défaut. Cochez `publier` pour autoriser la publication.
 
-La fusion automatique n'a lieu que si la PR a été ouverte par Dependabot et ne contient que ses commits : dès qu'une personne pousse sur la branche, la PR doit être fusionnée à la main. GitHub peut aussi refuser au bot la fusion d'une PR qui modifie `.github/workflows/` (mises à jour des actions) : le bot l'indique alors en commentaire de la PR. Les changements de version majeure (MySQL 9, PHP 9) sont ignorés : ils se préparent à la main, dans une PR dédiée.
+Le bot suit aussi les versions majeures des actions GitHub. Avec le secret `AGORA_WORKFLOWS_TOKEN` autorisé à écrire les contenus, les pull requests et les workflows d’Agora, il ouvre une PR pour ces mises à jour. Sans ce secret, il fournit la liste des mises à jour et le fichier de workflow modifié dans l’exécution.
 
 Après un `git pull` qui apporte une montée de version, lancer `docker compose up -d --build` : `--build` reconstruit l'image PHP, et MySQL met à niveau la base existante au démarrage, sans perte de données. MySQL ne prend en charge que le passage d'une LTS à la suivante (8.0 → 8.4 → …) : ne pas sauter de LTS.
 
