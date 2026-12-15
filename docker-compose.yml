@@ -19,7 +19,7 @@ x-connexion: &connexion
 
 services:
   db:
-    image: mysql:8.4
+    image: mysql:8.4.13
     environment:
       MYSQL_ROOT_PASSWORD: root
       MYSQL_DATABASE: agora
@@ -64,7 +64,7 @@ services:
 
   # Jeu de données de démonstration (tests/donnees_test.sql), à lancer une seule fois
   demo:
-    image: mysql:8.4
+    image: mysql:8.4.13
     profiles: ["demo"]
     volumes:
       - ./tests/donnees_test.sql:/donnees_test.sql:ro
